@@ -16,7 +16,9 @@ struct serpent_healthApp: App {
             MedicationEntry.self,
             VitalEntry.self,
             ProcedureEntry.self,
+            AllergyEntry.self,
             AppointmentEntry.self,
+            AppointmentHistoryEntry.self,
             ClinicalRecordEntry.self
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)

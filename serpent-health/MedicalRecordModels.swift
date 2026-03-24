@@ -165,12 +165,45 @@ final class ProcedureEntry {
 }
 
 @Model
+final class AllergyEntry {
+    var allergen: String
+    var reaction: String
+    var severity: String
+    var diagnosedOn: Date
+    var notes: String
+    var source: String
+    var createdAt: Date
+
+    init(
+        allergen: String,
+        reaction: String = "",
+        severity: String = "",
+        diagnosedOn: Date,
+        notes: String = "",
+        source: String = "Local",
+        createdAt: Date = .now
+    ) {
+        self.allergen = allergen
+        self.reaction = reaction
+        self.severity = severity
+        self.diagnosedOn = diagnosedOn
+        self.notes = notes
+        self.source = source
+        self.createdAt = createdAt
+    }
+}
+
+@Model
 final class AppointmentEntry {
     var title: String
     var scheduledFor: Date
     var clinician: String
     var location: String
     var notes: String
+    var source: String
+    var calendarTitle: String
+    var calendarEventIdentifier: String?
+    var syncStateRawValue: String
     var createdAt: Date
 
     init(
@@ -179,6 +212,10 @@ final class AppointmentEntry {
         clinician: String = "",
         location: String = "",
         notes: String = "",
+        source: String = "Local",
+        calendarTitle: String = "",
+        calendarEventIdentifier: String? = nil,
+        syncState: RecordSyncState = .localOnly,
         createdAt: Date = .now
     ) {
         self.title = title
@@ -186,6 +223,50 @@ final class AppointmentEntry {
         self.clinician = clinician
         self.location = location
         self.notes = notes
+        self.source = source
+        self.calendarTitle = calendarTitle
+        self.calendarEventIdentifier = calendarEventIdentifier
+        self.syncStateRawValue = syncState.rawValue
+        self.createdAt = createdAt
+    }
+
+    var syncState: RecordSyncState {
+        get { RecordSyncState(rawValue: syncStateRawValue) ?? .localOnly }
+        set { syncStateRawValue = newValue.rawValue }
+    }
+}
+
+@Model
+final class AppointmentHistoryEntry {
+    var title: String
+    var occurredAt: Date
+    var clinician: String
+    var location: String
+    var notes: String
+    var source: String
+    var calendarTitle: String
+    var calendarEventIdentifier: String?
+    var createdAt: Date
+
+    init(
+        title: String,
+        occurredAt: Date,
+        clinician: String = "",
+        location: String = "",
+        notes: String = "",
+        source: String = "Calendar",
+        calendarTitle: String = "",
+        calendarEventIdentifier: String? = nil,
+        createdAt: Date = .now
+    ) {
+        self.title = title
+        self.occurredAt = occurredAt
+        self.clinician = clinician
+        self.location = location
+        self.notes = notes
+        self.source = source
+        self.calendarTitle = calendarTitle
+        self.calendarEventIdentifier = calendarEventIdentifier
         self.createdAt = createdAt
     }
 }

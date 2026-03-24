@@ -9,6 +9,7 @@ import Foundation
 import HealthKit
 import Observation
 import SwiftData
+import WorkoutKit
 
 @MainActor
 @Observable
@@ -18,6 +19,27 @@ final class HealthKitManager {
         var activeEnergy: String = "--"
         var restingHeartRate: String = "--"
         var sleep: String = "--"
+        var weeklyWorkoutCount: Int = 0
+        var weeklyWorkoutDuration: String = "--"
+        var weeklyWorkoutEnergy: String = "--"
+        var weeklyWorkoutDistance: String = "--"
+    }
+
+    struct WorkoutRecord: Identifiable {
+        let id: String
+        let title: String
+        let endedAt: Date
+        let duration: String
+        let energy: String
+        let distance: String
+    }
+
+    private struct WorkoutInsights {
+        let records: [WorkoutRecord]
+        let weeklyWorkoutCount: Int
+        let weeklyWorkoutDuration: String
+        let weeklyWorkoutEnergy: String
+        let weeklyWorkoutDistance: String
     }
 
     private let healthStore = HKHealthStore()
@@ -29,6 +51,10 @@ final class HealthKitManager {
     var errorMessage: String?
     var lastUpdated: Date?
     var lastImportSummary: String?
+    var recentWorkouts: [WorkoutRecord] = []
+    var workoutSchedulingSupported = false
+    var workoutSchedulingAuthorized = false
+    var lastWorkoutPlanDate: Date?
 
     var canRequestAuthorization: Bool {
         HKHealthStore.isHealthDataAvailable() && !isLoading && !isAuthorized
@@ -40,6 +66,26 @@ final class HealthKitManager {
 
     var supportsClinicalRecords: Bool {
         HKHealthStore.isHealthDataAvailable() && healthStore.supportsHealthRecords()
+    }
+
+    var workoutSchedulingStatusTitle: String {
+        guard workoutSchedulingSupported else {
+            return "Workout scheduling unavailable"
+        }
+
+        return workoutSchedulingAuthorized ? "Workout scheduling connected" : "Workout scheduling not connected"
+    }
+
+    var workoutSchedulingStatusMessage: String {
+        guard workoutSchedulingSupported else {
+            return "WorkoutKit scheduling is not supported on this device."
+        }
+
+        if workoutSchedulingAuthorized {
+            return "You can open a suggested workout in Workout and schedule it for Apple Watch."
+        }
+
+        return "Authorize workout scheduling to place suggested sessions in Workout on Apple Watch."
     }
 
     var statusTitle: String {
@@ -95,6 +141,8 @@ final class HealthKitManager {
     }
 
     func loadIfPossible() async {
+        await refreshWorkoutSchedulingStatus()
+
         guard HKHealthStore.isHealthDataAvailable() else {
             return
         }
@@ -145,13 +193,21 @@ final class HealthKitManager {
             async let activeEnergy = fetchTodayActiveEnergy()
             async let restingHeartRate = fetchLatestRestingHeartRate()
             async let sleep = fetchLatestSleepSession()
+            async let workoutInsightsTask = fetchWorkoutInsights()
+
+            let workoutInsights = try await workoutInsightsTask
 
             snapshot = Snapshot(
                 steps: try await steps,
                 activeEnergy: try await activeEnergy,
                 restingHeartRate: try await restingHeartRate,
-                sleep: try await sleep
+                sleep: try await sleep,
+                weeklyWorkoutCount: workoutInsights.weeklyWorkoutCount,
+                weeklyWorkoutDuration: workoutInsights.weeklyWorkoutDuration,
+                weeklyWorkoutEnergy: workoutInsights.weeklyWorkoutEnergy,
+                weeklyWorkoutDistance: workoutInsights.weeklyWorkoutDistance
             )
+            recentWorkouts = workoutInsights.records
             lastUpdated = .now
         } catch {
             errorMessage = error.localizedDescription
@@ -218,12 +274,56 @@ final class HealthKitManager {
         isLoading = false
     }
 
+    func requestWorkoutSchedulingAuthorization() async {
+        guard #available(iOS 17.0, *), WorkoutScheduler.isSupported else {
+            errorMessage = "Workout scheduling is unavailable on this device."
+            workoutSchedulingSupported = false
+            workoutSchedulingAuthorized = false
+            return
+        }
+
+        let status = await WorkoutScheduler.shared.requestAuthorization()
+        workoutSchedulingSupported = true
+        workoutSchedulingAuthorized = status == .authorized
+
+        if status != .authorized {
+            errorMessage = "Workout scheduling permission was not granted."
+        }
+    }
+
+    func scheduleSuggestedWorkout(at date: Date) async {
+        guard #available(iOS 17.0, *), WorkoutScheduler.isSupported else {
+            errorMessage = "Workout scheduling is unavailable on this device."
+            workoutSchedulingSupported = false
+            workoutSchedulingAuthorized = false
+            return
+        }
+
+        if !workoutSchedulingAuthorized {
+            await requestWorkoutSchedulingAuthorization()
+        }
+
+        guard workoutSchedulingAuthorized else {
+            return
+        }
+
+        do {
+            let plan = try suggestedWorkoutPlan()
+            let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            await WorkoutScheduler.shared.schedule(plan, at: components)
+            lastWorkoutPlanDate = date
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private var readTypes: Set<HKObjectType> {
         var types: Set<HKObjectType> = [
             HKQuantityType(.stepCount),
             HKQuantityType(.activeEnergyBurned),
             HKQuantityType(.restingHeartRate),
             HKCategoryType(.sleepAnalysis),
+            HKObjectType.workoutType(),
             HKQuantityType(.heartRate),
             HKQuantityType(.oxygenSaturation),
             HKQuantityType(.respiratoryRate),
@@ -317,6 +417,46 @@ final class HealthKitManager {
 
         let duration = asleepSample.endDate.timeIntervalSince(asleepSample.startDate) / 3600
         return duration.formatted(.number.precision(.fractionLength(1))) + " hr"
+    }
+
+    private func fetchWorkoutInsights() async throws -> WorkoutInsights {
+        let startDate = calendar.date(byAdding: .day, value: -30, to: .now)
+        let predicate = HKQuery.predicateForSamples(withStart: startDate, end: .now, options: [.strictStartDate])
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.workout(predicate)],
+            sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)],
+            limit: 30
+        )
+
+        let workouts = try await descriptor.result(for: healthStore)
+        let weekAgo = calendar.date(byAdding: .day, value: -7, to: .now) ?? .distantPast
+        let weeklyWorkouts = workouts.filter { $0.endDate >= weekAgo }
+        let weeklyDurationHours = weeklyWorkouts.reduce(0.0) { $0 + ($1.duration / 3600) }
+        let weeklyEnergy = weeklyWorkouts.reduce(0.0) { partialResult, workout in
+            partialResult + (Self.workoutEnergyQuantity(for: workout)?.doubleValue(for: .largeCalorie()) ?? 0)
+        }
+        let weeklyDistance = weeklyWorkouts.reduce(0.0) { partialResult, workout in
+            partialResult + (workout.totalDistance?.doubleValue(for: .mile()) ?? 0)
+        }
+
+        let records = workouts.prefix(8).map { workout in
+            WorkoutRecord(
+                id: "\(workout.uuid.uuidString)-\(workout.endDate.timeIntervalSinceReferenceDate)",
+                title: Self.workoutTitle(for: workout.workoutActivityType),
+                endedAt: workout.endDate,
+                duration: Self.formattedWorkoutDuration(workout.duration),
+                energy: Self.formattedWorkoutEnergy(Self.workoutEnergyQuantity(for: workout)),
+                distance: Self.formattedWorkoutDistance(workout.totalDistance)
+            )
+        }
+
+        return WorkoutInsights(
+            records: records,
+            weeklyWorkoutCount: weeklyWorkouts.count,
+            weeklyWorkoutDuration: weeklyDurationHours > 0 ? weeklyDurationHours.formatted(.number.precision(.fractionLength(1))) + " hr" : "--",
+            weeklyWorkoutEnergy: weeklyEnergy > 0 ? weeklyEnergy.formatted(.number.precision(.fractionLength(0))) + " kcal" : "--",
+            weeklyWorkoutDistance: weeklyDistance > 0 ? weeklyDistance.formatted(.number.precision(.fractionLength(1))) + " mi" : "--"
+        )
     }
 
     private func importMedicationRecords(into modelContext: ModelContext) async throws -> Int {
@@ -435,6 +575,29 @@ final class HealthKitManager {
         existing.contains { $0.title == title && $0.source == source }
     }
 
+    @available(iOS 17.0, *)
+    private func suggestedWorkoutPlan() throws -> WorkoutPlan {
+        let goal = WorkoutGoal.time(30, .minutes)
+
+        guard SingleGoalWorkout.supportsGoal(goal, activity: .walking, location: .outdoor) else {
+            throw WorkoutPlanningError.unsupportedGoal
+        }
+
+        let workout = SingleGoalWorkout(activity: .walking, location: .outdoor, goal: goal)
+        return WorkoutPlan(.goal(workout))
+    }
+
+    private func refreshWorkoutSchedulingStatus() async {
+        guard #available(iOS 17.0, *), WorkoutScheduler.isSupported else {
+            workoutSchedulingSupported = false
+            workoutSchedulingAuthorized = false
+            return
+        }
+
+        workoutSchedulingSupported = true
+        workoutSchedulingAuthorized = await WorkoutScheduler.shared.authorizationState == .authorized
+    }
+
     private func sampleForVital(_ vital: VitalEntry) throws -> HKSample {
         let startDate = vital.recordedAt
         let endDate = vital.recordedAt
@@ -518,6 +681,56 @@ final class HealthKitManager {
         return HKQuery.predicateForSamples(withStart: startOfDay, end: .now, options: [.strictStartDate])
     }
 
+    private static func formattedWorkoutDuration(_ duration: TimeInterval) -> String {
+        let hours = duration / 3600
+        return hours.formatted(.number.precision(.fractionLength(1))) + " hr"
+    }
+
+    private static func formattedWorkoutEnergy(_ quantity: HKQuantity?) -> String {
+        guard let quantity else {
+            return "--"
+        }
+
+        let value = quantity.doubleValue(for: .largeCalorie())
+        return value.formatted(.number.precision(.fractionLength(0))) + " kcal"
+    }
+
+    private static func formattedWorkoutDistance(_ quantity: HKQuantity?) -> String {
+        guard let quantity else {
+            return "--"
+        }
+
+        let value = quantity.doubleValue(for: .mile())
+        return value.formatted(.number.precision(.fractionLength(1))) + " mi"
+    }
+
+    private static func workoutEnergyQuantity(for workout: HKWorkout) -> HKQuantity? {
+        workout.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()
+    }
+
+    private static func workoutTitle(for activityType: HKWorkoutActivityType) -> String {
+        switch activityType {
+        case .walking:
+            return "Walking"
+        case .running:
+            return "Running"
+        case .cycling:
+            return "Cycling"
+        case .hiking:
+            return "Hiking"
+        case .traditionalStrengthTraining:
+            return "Strength Training"
+        case .functionalStrengthTraining:
+            return "Functional Strength"
+        case .yoga:
+            return "Yoga"
+        case .swimming:
+            return "Swimming"
+        default:
+            return "Workout"
+        }
+    }
+
     private static func isAsleepSample(_ sample: HKCategorySample) -> Bool {
         guard let value = HKCategoryValueSleepAnalysis(rawValue: sample.value) else {
             return false
@@ -539,6 +752,17 @@ private enum VitalSyncError: LocalizedError {
         switch self {
         case .missingSecondaryValue:
             return "Blood pressure requires both systolic and diastolic values."
+        }
+    }
+}
+
+private enum WorkoutPlanningError: LocalizedError {
+    case unsupportedGoal
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedGoal:
+            return "This device does not support the suggested workout goal."
         }
     }
 }

@@ -175,6 +175,11 @@
 				TargetAttributes = {
 					80EAED982F73173100F9092C = {
 						CreatedOnToolsVersion = 26.4;
+						SystemCapabilities = {
+							com.apple.HealthKit = {
+								enabled = 1;
+							};
+						};
 					};
 					80EAEDA72F73173200F9092C = {
 						CreatedOnToolsVersion = 26.4;
@@ -393,10 +398,16 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "serpent-health/serpent-health.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Serpent Health";
+				INFOPLIST_KEY_NSHealthClinicalHealthRecordsShareUsageDescription = "Serpent Health imports your clinical records from Apple Health so you can keep a personal medical chart in one place.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Serpent Health reads metrics and clinical records from Apple Health to help you manage your personal medical record.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Serpent Health writes supported vitals you enter, such as heart rate, blood pressure, oxygen saturation, temperature, and weight, to Apple Health.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Serpent Health syncs your appointments with Calendar so you can manage upcoming visits and view appointment history.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -424,10 +435,16 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "serpent-health/serpent-health.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Serpent Health";
+				INFOPLIST_KEY_NSHealthClinicalHealthRecordsShareUsageDescription = "Serpent Health imports your clinical records from Apple Health so you can keep a personal medical chart in one place.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Serpent Health reads metrics and clinical records from Apple Health to help you manage your personal medical record.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Serpent Health writes supported vitals you enter, such as heart rate, blood pressure, oxygen saturation, temperature, and weight, to Apple Health.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Serpent Health syncs your appointments with Calendar so you can manage upcoming visits and view appointment history.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
