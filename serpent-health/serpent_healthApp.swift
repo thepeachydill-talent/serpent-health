@@ -5,19 +5,24 @@
 //  Created by Dillon Gonzalez on 3/24/26.
 //
 
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 @main
 struct serpent_healthApp: App {
-    var sharedModelContainer: ModelContainer = {
+    private var sharedModelContainer: ModelContainer = {
         let schema = Schema([
             Item.self,
+            MedicationEntry.self,
+            VitalEntry.self,
+            ProcedureEntry.self,
+            AppointmentEntry.self,
+            ClinicalRecordEntry.self
         ])
-        let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
 
         do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
+            return try ModelContainer(for: schema, configurations: [configuration])
         } catch {
             fatalError("Could not create ModelContainer: \(error)")
         }
