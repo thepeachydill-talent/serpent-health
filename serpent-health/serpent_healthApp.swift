@@ -19,7 +19,8 @@ struct serpent_healthApp: App {
             AllergyEntry.self,
             AppointmentEntry.self,
             AppointmentHistoryEntry.self,
-            ClinicalRecordEntry.self
+            ClinicalRecordEntry.self,
+            DoctorEntry.self
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
 
@@ -33,6 +34,7 @@ struct serpent_healthApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .preferredColorScheme(nil)
         }
         .modelContainer(sharedModelContainer)
     }

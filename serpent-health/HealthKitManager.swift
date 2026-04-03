@@ -9,7 +9,6 @@ import Foundation
 import HealthKit
 import Observation
 import SwiftData
-import WorkoutKit
 
 @MainActor
 @Observable
@@ -50,11 +49,7 @@ final class HealthKitManager {
     var isLoading = false
     var errorMessage: String?
     var lastUpdated: Date?
-    var lastImportSummary: String?
     var recentWorkouts: [WorkoutRecord] = []
-    var workoutSchedulingSupported = false
-    var workoutSchedulingAuthorized = false
-    var lastWorkoutPlanDate: Date?
 
     var canRequestAuthorization: Bool {
         HKHealthStore.isHealthDataAvailable() && !isLoading && !isAuthorized
@@ -64,28 +59,8 @@ final class HealthKitManager {
         HKHealthStore.isHealthDataAvailable() && !isLoading && isAuthorized
     }
 
-    var supportsClinicalRecords: Bool {
-        HKHealthStore.isHealthDataAvailable() && healthStore.supportsHealthRecords()
-    }
-
-    var workoutSchedulingStatusTitle: String {
-        guard workoutSchedulingSupported else {
-            return "Workout scheduling unavailable"
-        }
-
-        return workoutSchedulingAuthorized ? "Workout scheduling connected" : "Workout scheduling not connected"
-    }
-
-    var workoutSchedulingStatusMessage: String {
-        guard workoutSchedulingSupported else {
-            return "WorkoutKit scheduling is not supported on this device."
-        }
-
-        if workoutSchedulingAuthorized {
-            return "You can open a suggested workout in Workout and schedule it for Apple Watch."
-        }
-
-        return "Authorize workout scheduling to place suggested sessions in Workout on Apple Watch."
+    var shouldShowHealthAuthorizationButton: Bool {
+        !isAuthorized
     }
 
     var statusTitle: String {
@@ -98,7 +73,7 @@ final class HealthKitManager {
         }
 
         if isAuthorized {
-            return supportsClinicalRecords ? "Health and records connected" : "Health connected"
+            return "Health connected"
         }
 
         return "Apple Health not connected"
@@ -110,18 +85,14 @@ final class HealthKitManager {
         }
 
         if isLoading {
-            return "Refreshing metrics, syncing vitals, or importing clinical records."
+            return "Refreshing metrics or syncing vitals."
         }
 
         if isAuthorized {
-            if supportsClinicalRecords {
-                return "Local meds, procedures, and appointments stay in the app. Supported vitals sync to HealthKit, and clinical records can be imported from Apple Health."
-            }
-
-            return "Supported vitals can sync to Apple Health. Clinical records are not available on this device."
+            return "Local meds, procedures, and appointments stay in the app. Supported vitals sync to Apple Health."
         }
 
-        return "Authorize Apple Health to read dashboard metrics, import clinical records when available, and save supported vitals."
+        return "Authorize Apple Health to read dashboard metrics and save supported vitals."
     }
 
     var statusSymbol: String {
@@ -141,8 +112,6 @@ final class HealthKitManager {
     }
 
     func loadIfPossible() async {
-        await refreshWorkoutSchedulingStatus()
-
         guard HKHealthStore.isHealthDataAvailable() else {
             return
         }
@@ -153,7 +122,9 @@ final class HealthKitManager {
                 read: readTypes
             )
 
-            if status == .unnecessary {
+            if status == .shouldRequest {
+                await requestAuthorization()
+            } else if status == .unnecessary {
                 isAuthorized = true
                 await refresh()
             }
@@ -243,82 +214,8 @@ final class HealthKitManager {
         }
     }
 
-    func importClinicalRecords(into modelContext: ModelContext) async {
-        guard supportsClinicalRecords else {
-            errorMessage = "Clinical records are not available on this device."
-            return
-        }
-
-        if !isAuthorized {
-            await requestAuthorization()
-        }
-
-        guard isAuthorized else {
-            return
-        }
-
-        isLoading = true
-        errorMessage = nil
-
-        do {
-            let importedMedicationCount = try await importMedicationRecords(into: modelContext)
-            let importedProcedureCount = try await importProcedureRecords(into: modelContext)
-            let importedVitalCount = try await importVitalSignRecords(into: modelContext)
-
-            lastImportSummary = "\(importedMedicationCount) meds, \(importedProcedureCount) procedures, \(importedVitalCount) clinical vitals imported"
-            lastUpdated = .now
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoading = false
-    }
-
-    func requestWorkoutSchedulingAuthorization() async {
-        guard #available(iOS 17.0, *), WorkoutScheduler.isSupported else {
-            errorMessage = "Workout scheduling is unavailable on this device."
-            workoutSchedulingSupported = false
-            workoutSchedulingAuthorized = false
-            return
-        }
-
-        let status = await WorkoutScheduler.shared.requestAuthorization()
-        workoutSchedulingSupported = true
-        workoutSchedulingAuthorized = status == .authorized
-
-        if status != .authorized {
-            errorMessage = "Workout scheduling permission was not granted."
-        }
-    }
-
-    func scheduleSuggestedWorkout(at date: Date) async {
-        guard #available(iOS 17.0, *), WorkoutScheduler.isSupported else {
-            errorMessage = "Workout scheduling is unavailable on this device."
-            workoutSchedulingSupported = false
-            workoutSchedulingAuthorized = false
-            return
-        }
-
-        if !workoutSchedulingAuthorized {
-            await requestWorkoutSchedulingAuthorization()
-        }
-
-        guard workoutSchedulingAuthorized else {
-            return
-        }
-
-        do {
-            let plan = try suggestedWorkoutPlan()
-            let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-            await WorkoutScheduler.shared.schedule(plan, at: components)
-            lastWorkoutPlanDate = date
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
     private var readTypes: Set<HKObjectType> {
-        var types: Set<HKObjectType> = [
+        [
             HKQuantityType(.stepCount),
             HKQuantityType(.activeEnergyBurned),
             HKQuantityType(.restingHeartRate),
@@ -332,20 +229,6 @@ final class HealthKitManager {
             HKQuantityType(.bloodPressureSystolic),
             HKQuantityType(.bloodPressureDiastolic)
         ]
-
-        if let medicationType = HKObjectType.clinicalType(forIdentifier: .medicationRecord) {
-            types.insert(medicationType)
-        }
-
-        if let procedureType = HKObjectType.clinicalType(forIdentifier: .procedureRecord) {
-            types.insert(procedureType)
-        }
-
-        if let vitalType = HKObjectType.clinicalType(forIdentifier: .vitalSignRecord) {
-            types.insert(vitalType)
-        }
-
-        return types
     }
 
     private var shareTypes: Set<HKSampleType> {
@@ -359,6 +242,7 @@ final class HealthKitManager {
             HKQuantityType(.bloodPressureDiastolic)
         ]
     }
+
 
     private func fetchTodayStepCount() async throws -> Int {
         let type = HKQuantityType(.stepCount)
@@ -573,29 +457,6 @@ final class HealthKitManager {
 
     private func containsRecord(_ title: String, source: String, within existing: [ClinicalRecordEntry]) -> Bool {
         existing.contains { $0.title == title && $0.source == source }
-    }
-
-    @available(iOS 17.0, *)
-    private func suggestedWorkoutPlan() throws -> WorkoutPlan {
-        let goal = WorkoutGoal.time(30, .minutes)
-
-        guard SingleGoalWorkout.supportsGoal(goal, activity: .walking, location: .outdoor) else {
-            throw WorkoutPlanningError.unsupportedGoal
-        }
-
-        let workout = SingleGoalWorkout(activity: .walking, location: .outdoor, goal: goal)
-        return WorkoutPlan(.goal(workout))
-    }
-
-    private func refreshWorkoutSchedulingStatus() async {
-        guard #available(iOS 17.0, *), WorkoutScheduler.isSupported else {
-            workoutSchedulingSupported = false
-            workoutSchedulingAuthorized = false
-            return
-        }
-
-        workoutSchedulingSupported = true
-        workoutSchedulingAuthorized = await WorkoutScheduler.shared.authorizationState == .authorized
     }
 
     private func sampleForVital(_ vital: VitalEntry) throws -> HKSample {

@@ -293,3 +293,35 @@ final class ClinicalRecordEntry {
         self.summary = summary
     }
 }
+
+@Model
+final class DoctorEntry {
+    var name: String
+    var specialty: String
+    var hospital: String
+    var officeAddress: String
+    var phoneNumber: String
+    var emailAddress: String
+    var notes: String
+    var createdAt: Date
+
+    init(
+        name: String,
+        specialty: String = "",
+        hospital: String = "",
+        officeAddress: String = "",
+        phoneNumber: String = "",
+        emailAddress: String = "",
+        notes: String = "",
+        createdAt: Date = .now
+    ) {
+        self.name = name
+        self.specialty = specialty
+        self.hospital = hospital
+        self.officeAddress = officeAddress
+        self.phoneNumber = phoneNumber
+        self.emailAddress = emailAddress
+        self.notes = notes
+        self.createdAt = createdAt
+    }
+}

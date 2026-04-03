@@ -25,6 +25,10 @@ final class EventKitManager {
         authorizationStatus == .fullAccess
     }
 
+    var shouldRequestAccessOnLaunch: Bool {
+        authorizationStatus == .notDetermined
+    }
+
     var statusTitle: String {
         switch authorizationStatus {
         case .fullAccess:
@@ -58,7 +62,9 @@ final class EventKitManager {
     func loadIfPossible(into modelContext: ModelContext) async {
         authorizationStatus = EKEventStore.authorizationStatus(for: .event)
 
-        if hasFullAccess {
+        if shouldRequestAccessOnLaunch {
+            await requestFullAccess(into: modelContext)
+        } else if hasFullAccess {
             await refreshCalendar(into: modelContext)
         }
     }
@@ -95,11 +101,19 @@ final class EventKitManager {
         do {
             let startDate = Calendar.current.date(byAdding: .month, value: -6, to: .now) ?? .now
             let endDate = Calendar.current.date(byAdding: .year, value: 1, to: .now) ?? .now
-            let predicate = eventStore.predicateForEvents(withStart: startDate, end: endDate, calendars: nil)
+            guard let primaryCalendar = eventStore.defaultCalendarForNewEvents else {
+                throw EventKitError.noWritableCalendar
+            }
+
+            let predicate = eventStore.predicateForEvents(
+                withStart: startDate,
+                end: endDate,
+                calendars: [primaryCalendar]
+            )
             let events = eventStore.events(matching: predicate).sorted { $0.startDate < $1.startDate }
 
             let imported = try sync(events: events, into: modelContext)
-            importedSummary = "\(imported.upcoming) upcoming appointments, \(imported.history) history records synced from Calendar"
+            importedSummary = "\(imported.upcoming) upcoming appointments, \(imported.history) history records synced from \(primaryCalendar.title)"
             lastSyncedAt = .now
         } catch {
             errorMessage = error.localizedDescription
